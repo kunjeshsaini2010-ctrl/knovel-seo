@@ -1,5 +1,7 @@
 import './style.css';
 
+const API_BASE = import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/$/, '') : '';
+
 const groups = [
   [
     'SEO Scoring & Content',
@@ -94,14 +96,14 @@ function extractYtId(raw) {
 
 async function checkApiHealth() {
   try {
-    const r = await fetch('/api/health');
+    const r = await fetch(API_BASE + '/api/health');
     apiOnline = r.ok;
   } catch {
     apiOnline = false;
   }
   const badge = document.querySelector('#api-status');
   if (badge) {
-    badge.textContent = apiOnline ? '● Backend API Connected' : '○ Offline Mode (Start npm run server for live audits)';
+    badge.textContent = apiOnline ? '● Backend API Connected' : '○ Offline Mode (Backend API unreachable)';
     badge.className = apiOnline ? 'pill ok' : 'pill';
   }
 }
@@ -195,7 +197,7 @@ function toolForm(t) {
   if (t.kind === 'web')
     return `<label class="field">Public Website URL</label><input class="input" id="url" placeholder="https://example.com"><button class="btn" id="run">Run Live Inspection</button>`;
   if (t.kind === 'util' && k.includes('JSON'))
-    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":31,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
+    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":37,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
   if (t.kind === 'codec')
     return `<label class="field">Input Text</label><textarea id="input" rows="5" placeholder="Enter text to encode or decode..."></textarea><label class="field">Operation</label><select id="mode"><option value="enc">Encode</option><option value="dec">Decode</option></select><button class="btn" id="run">Convert</button>`;
   if (t.kind === 'meta' && k.includes('Robots'))
@@ -494,9 +496,9 @@ async function runTool(t) {
     if (t.kind === 'yt_inspect') {
       const url = val('url');
       if (!url.trim()) throw Error('Enter a YouTube Video URL or ID.');
-      const r = await fetch('/api/yt-inspect?url=' + encodeURIComponent(url));
+      const r = await fetch(API_BASE + '/api/yt-inspect?url=' + encodeURIComponent(url));
       const d = await r.json();
-      if (!r.ok) throw Error(fallback(d.error, 'YouTube inspection failed. Make sure npm run server is running.'));
+      if (!r.ok) throw Error(fallback(d.error, 'YouTube inspection failed.'));
 
       const outEl = app.querySelector('#output');
 
@@ -680,9 +682,9 @@ async function runTool(t) {
     if (t.kind === 'web') {
       const url = val('url');
       if (!url.trim()) throw Error('Enter a website URL.');
-      const r = await fetch('/api/audit?url=' + encodeURIComponent(url));
+      const r = await fetch(API_BASE + '/api/audit?url=' + encodeURIComponent(url));
       const d = await r.json();
-      if (!r.ok) throw Error(fallback(d.error, 'Audit failed. Ensure npm run server is running.'));
+      if (!r.ok) throw Error(fallback(d.error, 'Audit failed.'));
 
       const outEl = app.querySelector('#output');
       if (k === 'Live Website SEO Audit') {
@@ -987,7 +989,7 @@ async function runTool(t) {
         aud,
         'general'
       )}. Context: ${detail}`;
-      const r = await fetch('/api/ai', {
+      const r = await fetch(API_BASE + '/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt }),

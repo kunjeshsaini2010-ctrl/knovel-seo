@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://knovel-seo.netlify.app/sitemap.xml

@@ -4,10 +4,18 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 
 const app = express();
-const PORT = 8787;
+const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 
 function fallback(a, b) {
   return a ? a : b;
@@ -140,6 +148,10 @@ function formatDuration(secStr) {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
+app.get('/', (req, res) => {
+  res.json({ status: 'ok', service: 'KNOVEL SEO API' });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'KNOVEL SEO API' });
 });
@@ -253,7 +265,101 @@ app.get('/api/yt-inspect', async (req, res) => {
       throw new Error('Enter a valid YouTube video URL or 11-character video ID');
     }
 
-    const watchUrl = `https://www.youtube.com/watch?v=${videoId}&hl=en`; const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 12000); let response; try { response = await fetch(watchUrl, { signal: controller.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+999', }, }); } finally { clearTimeout(timer); }  const html = await response.text(); const player = extractPlayerResponse(html); const vd = player ? fallback(player.videoDetails, {}) : {}; const micro = player && player.microformat && player.microformat.playerMicroformatRenderer ? player.microformat.playerMicroformatRenderer : {};  const titleMeta = html.match(/<meta name="title" content="([^"]*)"/); const descJsonMatch = html.match(/"shortDescription":"((?:\\.\vert{}[^"\\])*)"/); const descMetaMatch = html.match(/<meta name="description" content="([^"]*)"/); const chMatch = html.match(/"channelId":"(UC[a-zA-Z0-9_-]{22})"/); const authorMatch = html.match(/"author":"([^"]*)"/); const viewMatch = html.match(/"viewCount":"(\d+)"/); const dateMatch = html.match(/"publishDate":"([^"]*)"/); const catMatch = html.match(/"category":"([^"]*)"/); const lenMatch = html.match(/"lengthSeconds":"(\d+)"/); const kwArrayMatch = html.match(/"keywords":\[([^\]]*)\]/); const monMatch = html.match(/"key":"is_monetization_enabled","value":"(true\vert{}false)"/);  const title = fallback(vd.title, titleMeta ? titleMeta[1] : null);  let description = fallback(vd.shortDescription, ''); if (!description && descJsonMatch) { description = decodeJsonString(descJsonMatch[1]); } if (!description && descMetaMatch) { description = descMetaMatch[1]; }  const channelId = fallback(vd.channelId, chMatch ? chMatch[1] : null); const author = fallback(vd.author, authorMatch ? authorMatch[1] : null); const viewCount = fallback(vd.viewCount, viewMatch ? viewMatch[1] : null); const publishDate = fallback(micro.publishDate, dateMatch ? dateMatch[1] : null); const uploadDate = fallback(micro.uploadDate, publishDate); const category = fallback(micro.category, catMatch ? decodeJsonString(catMatch[1]) : null); const duration = formatDuration(fallback(vd.lengthSeconds, lenMatch ? lenMatch[1] : null)); const isFamilySafe = typeof micro.isFamilySafe === 'boolean' ? micro.isFamilySafe : null;  let keywords = Array.isArray(vd.keywords) ? vd.keywords : []; if (!keywords.length && kwArrayMatch) { try { keywords = JSON.parse('[' + kwArrayMatch[1] + ']'); } catch { keywords = []; } }  const isMonetizedFlag = monMatch ? monMatch[1] : null; const hasAdPlacements = player && Array.isArray(player.adPlacements) ? player.adPlacements.length > 0 : /"adPlacements":\s*\[/.test(html); const likelyMonetized = isMonetizedFlag === 'true' ? true : hasAdPlacements;  // Extract available stream specifications (metadata only) const streaming = player && player.streamingData ? player.streamingData : {}; const combinedFormats = Array.isArray(streaming.formats) ? streaming.formats : []; const adaptiveFormats = Array.isArray(streaming.adaptiveFormats) ? streaming.adaptiveFormats : [];  const mapStreamInfo = (f) => { const mimeFull = fallback(f.mimeType, ''); const containerMatch = mimeFull.match(/^([^;]+)/); const codecMatch = mimeFull.match(/codecs="([^"]+)"/); const container = containerMatch ? containerMatch[1] : 'unknown'; const codecs = codecMatch ? codecMatch[1] : 'N/A'; const isAudio = container.startsWith('audio/'); const sizeBytes = f.contentLength ? Number(f.contentLength) : null; const sizeMb = sizeBytes ? (sizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Variable'; return { itag: f.itag, type: isAudio ? 'Audio' : f.audioQuality ? 'Video + Audio' : 'Video Only', quality: isAudio ? fallback(f.audioQuality, 'AUDIO').replace('AUDIO_QUALITY_', '') : fallback(f.qualityLabel, fallback(f.quality, 'N/A')), fps: isAudio ? null : fallback(f.fps, null), container, codecs, bitrateKbps: f.bitrate ? Math.round(Number(f.bitrate) / 1000) : null,
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}&hl=en`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let response;
+    try {
+      response = await fetch(watchUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+999',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const html = await response.text();
+    const player = extractPlayerResponse(html);
+    const vd = player ? fallback(player.videoDetails, {}) : {};
+    const micro =
+      player && player.microformat && player.microformat.playerMicroformatRenderer
+        ? player.microformat.playerMicroformatRenderer
+        : {};
+
+    const titleMeta = html.match(/<meta name="title" content="([^"]*)"/);
+    const descJsonMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
+    const descMetaMatch = html.match(/<meta name="description" content="([^"]*)"/);
+    const chMatch = html.match(/"channelId":"(UC[a-zA-Z0-9_-]{22})"/);
+    const authorMatch = html.match(/"author":"([^"]*)"/);
+    const viewMatch = html.match(/"viewCount":"(\d+)"/);
+    const dateMatch = html.match(/"publishDate":"([^"]*)"/);
+    const catMatch = html.match(/"category":"([^"]*)"/);
+    const lenMatch = html.match(/"lengthSeconds":"(\d+)"/);
+    const kwArrayMatch = html.match(/"keywords":\[([^\]]*)\]/);
+    const monMatch = html.match(/"key":"is_monetization_enabled","value":"(true|false)"/);
+
+    const title = fallback(vd.title, titleMeta ? titleMeta[1] : null);
+
+    let description = fallback(vd.shortDescription, '');
+    if (!description && descJsonMatch) {
+      description = decodeJsonString(descJsonMatch[1]);
+    }
+    if (!description && descMetaMatch) {
+      description = descMetaMatch[1];
+    }
+
+    const channelId = fallback(vd.channelId, chMatch ? chMatch[1] : null);
+    const author = fallback(vd.author, authorMatch ? authorMatch[1] : null);
+    const viewCount = fallback(vd.viewCount, viewMatch ? viewMatch[1] : null);
+    const publishDate = fallback(micro.publishDate, dateMatch ? dateMatch[1] : null);
+    const uploadDate = fallback(micro.uploadDate, publishDate);
+    const category = fallback(micro.category, catMatch ? decodeJsonString(catMatch[1]) : null);
+    const duration = formatDuration(fallback(vd.lengthSeconds, lenMatch ? lenMatch[1] : null));
+    const isFamilySafe = typeof micro.isFamilySafe === 'boolean' ? micro.isFamilySafe : null;
+
+    let keywords = Array.isArray(vd.keywords) ? vd.keywords : [];
+    if (!keywords.length && kwArrayMatch) {
+      try {
+        keywords = JSON.parse('[' + kwArrayMatch[1] + ']');
+      } catch {
+        keywords = [];
+      }
+    }
+
+    const isMonetizedFlag = monMatch ? monMatch[1] : null;
+    const hasAdPlacements =
+      player && Array.isArray(player.adPlacements)
+        ? player.adPlacements.length > 0
+        : /"adPlacements":\s*\[/.test(html);
+    const likelyMonetized = isMonetizedFlag === 'true' ? true : hasAdPlacements;
+
+    const streaming = player && player.streamingData ? player.streamingData : {};
+    const combinedFormats = Array.isArray(streaming.formats) ? streaming.formats : [];
+    const adaptiveFormats = Array.isArray(streaming.adaptiveFormats) ? streaming.adaptiveFormats : [];
+
+    const mapStreamInfo = (f) => {
+      const mimeFull = fallback(f.mimeType, '');
+      const containerMatch = mimeFull.match(/^([^;]+)/);
+      const codecMatch = mimeFull.match(/codecs="([^"]+)"/);
+      const container = containerMatch ? containerMatch[1] : 'unknown';
+      const codecs = codecMatch ? codecMatch[1] : 'N/A';
+      const isAudio = container.startsWith('audio/');
+      const sizeBytes = f.contentLength ? Number(f.contentLength) : null;
+      const sizeMb = sizeBytes ? (sizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Variable';
+      return {
+        itag: f.itag,
+        type: isAudio ? 'Audio' : f.audioQuality ? 'Video + Audio' : 'Video Only',
+        quality: isAudio
+          ? fallback(f.audioQuality, 'AUDIO').replace('AUDIO_QUALITY_', '')
+          : fallback(f.qualityLabel, fallback(f.quality, 'N/A')),
+        fps: isAudio ? null : fallback(f.fps, null),
+        container,
+        codecs,
+        bitrateKbps: f.bitrate ? Math.round(Number(f.bitrate) / 1000) : null,
         approxSize: sizeMb,
       };
     };
@@ -282,8 +388,10 @@ app.get('/api/yt-inspect', async (req, res) => {
         note: 'Checks public player ad configuration signals. Private YPP status is not exposed by YouTube.',
       },
       thumbnails: {
-        maxres_1280x720: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`, sd_640x480: `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,
-        hq_480x360: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, mq_320x180: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+        maxres_1280x720: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+        sd_640x480: `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,
+        hq_480x360: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        mq_320x180: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
       },
     });
   } catch (error) {
@@ -317,5 +425,5 @@ app.post('/api/ai', async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`KNOVEL SEO API running at http://localhost:${PORT}`);
+  console.log(`KNOVEL SEO API running on port ${PORT}`);
 });

@@ -1,8 +1,9 @@
 import './style.css';
+import { extraGroups, xForm, xRun } from './extra-tools.js';
 
 const API_BASE = import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/$/, '') : '';
 
-const groups = [
+const baseGroups = [
   [
     'SEO Scoring & Content',
     [
@@ -71,6 +72,7 @@ const groups = [
     ],
   ],
 ];
+const groups = [...baseGroups, ...extraGroups];
 
 const allTools = groups.flatMap((g) =>
   g[1].map((t) => ({ name: t[0], desc: t[1], icon: t[2], kind: t[3], category: g[0] }))
@@ -106,6 +108,24 @@ async function checkApiHealth() {
     badge.textContent = apiOnline ? '● Backend API Connected' : '○ Offline Mode (Backend API unreachable)';
     badge.className = apiOnline ? 'pill ok' : 'pill';
   }
+}
+
+async function callApi(path, options) {
+  let r;
+  try {
+    r = await fetch(API_BASE + path, options);
+  } catch {
+    throw Error('Cannot reach the backend API. Start it with "npm run server", or set VITE_API_URL to your deployed API.');
+  }
+  let data = null;
+  try {
+    data = await r.json();
+  } catch {
+    data = null;
+  }
+  if (!data) throw Error('Backend API did not return valid JSON (the API URL may be wrong).');
+  if (!r.ok) throw Error(fallback(data.error, 'Request failed.'));
+  return data;
 }
 
 function shell(content, activeCat = null) {
@@ -186,6 +206,7 @@ function openTool(t) {
 
 function toolForm(t) {
   const k = t.name;
+  if (t.kind === 'x') return xForm(t.name);
   if (t.kind === 'scorer')
     return `<label class="field">Target Focus Keyword</label><input class="input" id="kw" placeholder="e.g. technical seo audit"><label class="field">SEO Page Title (optional)</label><input class="input" id="title" placeholder="Complete Technical SEO Audit Guide (2026)"><label class="field">Meta Description (optional)</label><input class="input" id="desc" placeholder="Learn how to run a complete technical SEO audit step by step..."><label class="field">Article / Page Content</label><textarea id="input" rows="8" placeholder="Paste your article content here (use # and ## for headings)..."></textarea><button class="btn" id="run">Analyze &amp; Score Content</button>`;
   if (t.kind === 'yt_thumb')
@@ -197,7 +218,7 @@ function toolForm(t) {
   if (t.kind === 'web')
     return `<label class="field">Public Website URL</label><input class="input" id="url" placeholder="https://example.com"><button class="btn" id="run">Run Live Inspection</button>`;
   if (t.kind === 'util' && k.includes('JSON'))
-    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":37,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
+    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":110,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
   if (t.kind === 'codec')
     return `<label class="field">Input Text</label><textarea id="input" rows="5" placeholder="Enter text to encode or decode..."></textarea><label class="field">Operation</label><select id="mode"><option value="enc">Encode</option><option value="dec">Decode</option></select><button class="btn" id="run">Convert</button>`;
   if (t.kind === 'meta' && k.includes('Robots'))
@@ -214,6 +235,8 @@ function toolForm(t) {
         ? `<label class="field">Target Case</label><select id="mode"><option value="upper">UPPERCASE</option><option value="lower">lowercase</option><option value="title">Title Case</option><option value="sentence">Sentence case</option></select>`
         : ''
     }<button class="btn" id="run">Process Text</button>`;
+  if (k === 'YouTube Tags Formatter')
+    return `<label class="field">Tags (comma or line separated)</label><textarea id="input" rows="6" placeholder="seo, #youtube seo, seo tips"></textarea><button class="btn" id="run">Format Tags</button>`;
   const isAiKind = t.kind === 'yt' ? true : t.kind === 'ideas';
   if (isAiKind)
     return `<label class="field">Topic / Primary Keyword</label><input class="input" id="topic" placeholder="e.g. technical seo checklist"><label class="field">Target Audience (optional)</label><input class="input" id="audience" placeholder="e.g. bloggers and YouTube creators"><label class="field">Additional Context (optional)</label><textarea id="input" rows="3" placeholder="Add key points, tone, or details..."></textarea><button class="btn" id="run">${
@@ -369,6 +392,10 @@ async function runTool(t) {
   }
 
   try {
+    if (t.kind === 'x') {
+      showText(String(await xRun(t.name, val, callApi)));
+      return;
+    }
     if (t.kind === 'scorer') {
       const kw = val('kw').trim().toLowerCase();
       const title = val('title').trim();
@@ -418,20 +445,24 @@ async function runTool(t) {
       }
 
       if (title && title.toLowerCase().includes(kw) && title.length <= 65) {
-        score += 20;
+        score += 15;
         rows.push(['SEO Title', 'ok', `Contains keyword (${title.length}/65 chars)`]);
       } else {
         rows.push(['SEO Title', 'warn', 'Include focus keyword in a title under 65 chars']);
       }
 
       if (desc && desc.toLowerCase().includes(kw) && desc.length >= 110 && desc.length <= 165) {
-        score += 15;
-        rows.push(['Meta Description', 'ok', `Contains keyword (${desc.length}/160 chars)`]);
-      } else if (headings.length > 0) {
         score += 10;
-        rows.push(['Structure & Meta', 'warn', `${headings.length} headings found; add a 120–160 char meta description`]);
+        rows.push(['Meta Description', 'ok', `Contains keyword (${desc.length}/160 chars)`]);
       } else {
-        rows.push(['Structure & Meta', 'bad', 'Add subheadings (# / ##) and a 120–160 char meta description']);
+        rows.push(['Meta Description', 'warn', 'Add a 120–160 char meta description containing the keyword']);
+      }
+
+      if (headings.length >= 2) {
+        score += 10;
+        rows.push(['Headings', 'ok', `${headings.length} headings found`]);
+      } else {
+        rows.push(['Headings', 'bad', 'Add at least 2 subheadings (# / ##)']);
       }
 
       const color = score >= 80 ? 'var(--ok)' : score >= 50 ? 'var(--warn)' : 'var(--bad)';
@@ -467,7 +498,7 @@ async function runTool(t) {
       outEl.innerHTML = `
         <div class="card-ui">
           <p style="margin-top:0;"><strong>Video ID:</strong> ${esc(id)}</p>
-          <img src="${sizes[0].url}" onerror="this.src='${sizes[2].url}'" alt="YouTube Thumbnail" style="max-width:100%;border-radius:10px;margin:10px 0;border:1px solid var(--border);" />
+          <img src="${sizes[0].url}" id="thumb-main" alt="YouTube Thumbnail" style="max-width:100%;border-radius:10px;margin:10px 0;border:1px solid var(--border);" />
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px;">
             ${sizes
               .map(
@@ -477,6 +508,14 @@ async function runTool(t) {
               .join('')}
           </div>
         </div>`;
+      const mainImg = outEl.querySelector('#thumb-main');
+      mainImg.onerror = () => {
+        mainImg.onerror = null;
+        mainImg.src = sizes[2].url;
+      };
+      mainImg.onload = () => {
+        if (mainImg.naturalWidth <= 120) mainImg.src = sizes[2].url;
+      };
       attachDirectDownloads(outEl, id);
       return;
     }
@@ -496,9 +535,7 @@ async function runTool(t) {
     if (t.kind === 'yt_inspect') {
       const url = val('url');
       if (!url.trim()) throw Error('Enter a YouTube Video URL or ID.');
-      const r = await fetch(API_BASE + '/api/yt-inspect?url=' + encodeURIComponent(url));
-      const d = await r.json();
-      if (!r.ok) throw Error(fallback(d.error, 'YouTube inspection failed.'));
+      const d = await callApi('/api/yt-inspect?url=' + encodeURIComponent(url));
 
       const outEl = app.querySelector('#output');
 
@@ -682,9 +719,7 @@ async function runTool(t) {
     if (t.kind === 'web') {
       const url = val('url');
       if (!url.trim()) throw Error('Enter a website URL.');
-      const r = await fetch(API_BASE + '/api/audit?url=' + encodeURIComponent(url));
-      const d = await r.json();
-      if (!r.ok) throw Error(fallback(d.error, 'Audit failed.'));
+      const d = await callApi('/api/audit?url=' + encodeURIComponent(url));
 
       const outEl = app.querySelector('#output');
       if (k === 'Live Website SEO Audit') {
@@ -723,6 +758,11 @@ async function runTool(t) {
             <table class="kv-table">
               <tr><td>Requested URL</td><td>${esc(d.checkedUrl)}</td></tr>
               <tr><td>Final Destination</td><td>${esc(d.finalUrl)}</td></tr>
+              <tr><td>Redirect Chain</td><td>${
+                (d.redirectChain || []).length
+                  ? d.redirectChain.map((h) => esc(h.status + ' → ' + h.url)).join('<br>')
+                  : 'None'
+              }</td></tr>
               <tr><td>Redirect Status</td><td><span class="badge ${d.redirected ? 'warn' : 'ok'}">${
                 d.redirected ? 'REDIRECTED' : 'DIRECT (NO REDIRECT)'
               }</span></td></tr>
@@ -732,7 +772,13 @@ async function runTool(t) {
         return;
       }
       if (k === 'Canonical URL Checker') {
-        const matchesFinal = d.canonical === d.finalUrl;
+        const matchesFinal = (() => {
+          try {
+            return new URL(d.canonical, d.finalUrl).href.replace(/\/$/, '') === d.finalUrl.replace(/\/$/, '');
+          } catch {
+            return false;
+          }
+        })();
         outEl.innerHTML = `
           <div class="card-ui">
             <table class="kv-table">
@@ -865,7 +911,7 @@ async function runTool(t) {
             : m === 'lower'
             ? s.toLowerCase()
             : m === 'title'
-            ? s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+            ? s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (x, sp, c) => sp + c.toUpperCase())
             : s.toLowerCase().replace(/(^\s*\w|[.!?]\s+\w)/g, (c) => c.toUpperCase());
         showText(converted);
       } else if (k === 'Remove Duplicate Lines') {

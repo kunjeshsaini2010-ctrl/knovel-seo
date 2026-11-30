@@ -6,7 +6,7 @@ import net from 'node:net';
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8787;
 
-app.use(helmet());
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '1mb' }));
 
 app.use((req, res, next) => {
@@ -21,18 +21,14 @@ function fallback(a, b) {
   return a ? a : b;
 }
 
+const blocked = new net.BlockList();
+[['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]].forEach(([addr, prefix]) => blocked.addSubnet(addr, prefix, 'ipv4'));
+[['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]].forEach(([addr, prefix]) => blocked.addSubnet(addr, prefix, 'ipv6'));
+
 function isPrivateIp(ip) {
-  if (ip === '127.0.0.1') return true;
-  if (ip === '::1') return true;
-  if (ip === '0.0.0.0') return true;
-  if (ip.startsWith('10.')) return true;
-  if (ip.startsWith('192.168.')) return true;
-  if (ip.startsWith('169.254.')) return true;
-  if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(ip)) return true;
-  if (ip.startsWith('fc')) return true;
-  if (ip.startsWith('fd')) return true;
-  if (ip.startsWith('fe80:')) return true;
-  return false;
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  const addr = mapped ? mapped[1] : ip;
+  return blocked.check(addr, net.isIPv6(addr) ? 'ipv6' : 'ipv4');
 }
 
 async function checkedUrl(value) {
@@ -51,7 +47,7 @@ async function checkedUrl(value) {
   if (url.password) {
     throw new Error('URLs containing login credentials are not allowed');
   }
-  const hostname = url.hostname.toLowerCase();
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (hostname === 'localhost') {
     throw new Error('This hostname is not allowed');
   }
@@ -165,15 +161,28 @@ app.get('/api/audit', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     let response;
+    let current = url;
+    const chain = [];
     try {
-      response = await fetch(url, {
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KNOVELSEO-Audit/1.0)' },
-      });
+      for (let hop = 0; hop <= 10; hop++) {
+        response = await fetch(current, {
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KNOVELSEO-Audit/1.0)' },
+        });
+        const loc = response.headers.get('location');
+        if (response.status >= 300 && response.status < 400 && loc) {
+          chain.push({ url: current.href, status: response.status });
+          if (hop === 10) throw new Error('Too many redirects');
+          current = await checkedUrl(new URL(loc, current).href);
+          continue;
+        }
+        break;
+      }
     } finally {
       clearTimeout(timer);
     }
+    const finalUrl = current.href;
 
     const headersObj = {};
     response.headers.forEach((v, k) => {
@@ -184,9 +193,11 @@ app.get('/api/audit', async (req, res) => {
     if (!contentType.includes('text/html')) {
       return res.json({
         checkedUrl: url.href,
-        finalUrl: response.url,
+        finalUrl,
+      redirectChain: chain,
         httpStatus: response.status,
-        redirected: url.href !== response.url,
+        ok: response.ok,
+        redirected: url.href !== finalUrl,
         contentType,
         headers: headersObj,
       });
@@ -225,8 +236,9 @@ app.get('/api/audit', async (req, res) => {
 
     res.json({
       checkedUrl: url.href,
-      finalUrl: response.url,
-      redirected: url.href !== response.url,
+      finalUrl,
+      redirectChain: chain,
+      redirected: url.href !== finalUrl,
       httpStatus: response.status,
       ok: response.ok,
       contentType,
@@ -421,6 +433,101 @@ app.post('/api/ai', async (req, res) => {
     res.json({ result: data.response });
   } catch (error) {
     res.status(503).json({ error: error.message });
+  }
+});
+
+
+const norm = (r) => (/^https?:\/\//i.test(String(r).trim()) ? String(r).trim() : 'https://' + String(r).trim());
+const fail = (res, e) => res.status(400).json({ error: e.name === 'AbortError' ? 'The website took too long to respond' : e.message });
+const cleanDomain = (s) => String(s || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '').replace(/^www\./, '');
+const domainOk = (n) => /^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/.test(n) && !/\.(local|localhost|internal)$/.test(n);
+
+async function safeFetch(value) {
+  let current = await checkedUrl(value);
+  const start = Date.now();
+  for (let hop = 0; hop <= 5; hop++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(current, {
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; KNOVELSEO-Audit/1.0)' },
+      });
+      const loc = response.headers.get('location');
+      if (response.status >= 300 && response.status < 400 && loc && hop < 5) {
+        current = await checkedUrl(new URL(loc, current).href);
+        continue;
+      }
+      return { response, finalUrl: current.href, ms: Date.now() - start };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+app.get('/api/ping', async (req, res) => {
+  try {
+    const { response, finalUrl, ms } = await safeFetch(norm(req.query.url));
+    res.json({ finalUrl, status: response.status, up: response.status < 500, ms, server: response.headers.get('server') });
+  } catch (e) {
+    if (e.name === 'TypeError' || e.code === 'ENOTFOUND') {
+      return res.json({ up: false, status: 0, ms: 0, finalUrl: '', server: null, error: (e.cause && e.cause.code) || e.code || 'Connection failed' });
+    }
+    fail(res, e);
+  }
+});
+
+app.get('/api/meta', async (req, res) => {
+  try {
+    const { response, finalUrl } = await safeFetch(norm(req.query.url));
+    const html = (await response.text()).slice(0, 1_000_000);
+    const tags = {};
+    for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+      const a = {};
+      for (const x of m[0].matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) a[x[1].toLowerCase()] = x[2] ?? x[3];
+      const k = String(a.property || a.name || '').toLowerCase();
+      if (k && a.content !== undefined && !(k in tags)) tags[k] = a.content;
+    }
+    const pick = (r) => ((html.match(r) || [])[1] || '').replace(/\s+/g, ' ').trim() || null;
+    res.json({
+      finalUrl,
+      status: response.status,
+      tags,
+      title: pick(/<title[^>]*>([\s\S]*?)<\/title>/i),
+      canonical: pick(/<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']*)/i),
+      lang: pick(/<html[^>]+lang=["']([^"']*)/i),
+    });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.get('/api/domain', async (req, res) => {
+  try {
+    const name = cleanDomain(req.query.name);
+    if (!domainOk(name)) throw new Error('Enter a valid domain like example.com');
+    const r = await fetch('https://rdap.org/domain/' + name, { headers: { Accept: 'application/rdap+json' }, signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error('No public registration data found for this domain');
+    const d = await r.json();
+    const ev = (a) => ((d.events || []).find((e) => e.eventAction === a) || {}).eventDate || null;
+    const reg = (d.entities || []).find((e) => (e.roles || []).includes('registrar'));
+    const card = reg && reg.vcardArray && reg.vcardArray[1] ? reg.vcardArray[1].find((x) => x[0] === 'fn') : null;
+    res.json({ name, registered: ev('registration'), updated: ev('last changed'), expires: ev('expiration'), registrar: card ? card[3] : null, nameservers: (d.nameservers || []).map((n) => n.ldhName) });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.get('/api/dns', async (req, res) => {
+  try {
+    const name = cleanDomain(req.query.name);
+    if (!domainOk(name)) throw new Error('Enter a valid domain like example.com');
+    const look = (t) => dns.resolve(name, t).catch(() => []);
+    const [a, aaaa, ns, mx, txt] = await Promise.all([look('A'), look('AAAA'), look('NS'), look('MX'), look('TXT')]);
+    res.json({ name, a, aaaa, ns, mx: mx.map((m) => `${m.priority} ${m.exchange}`), txt: txt.map((t) => t.join('')) });
+  } catch (e) {
+    fail(res, e);
   }
 });
 

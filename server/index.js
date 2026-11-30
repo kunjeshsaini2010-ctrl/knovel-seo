@@ -531,6 +531,20 @@ app.get('/api/dns', async (req, res) => {
   }
 });
 
+app.get('/api/download', async (req, res) => {
+  try {
+    const u = new URL(String(req.query.url || ''));
+    if (u.protocol !== 'https:' || u.hostname !== 'i.ytimg.com') throw new Error('Only YouTube thumbnails can be downloaded here.');
+    const r = await fetch(u, { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error('Image not available');
+    res.setHeader('Content-Type', r.headers.get('content-type') || 'image/jpeg');
+    res.setHeader('Content-Disposition', `attachment; filename="${String(req.query.name || 'thumbnail.jpg').replace(/[^\w.-]/g, '_')}"`);
+    res.send(Buffer.from(await r.arrayBuffer()));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`KNOVEL SEO API running on port ${PORT}`);
 });

@@ -154,6 +154,7 @@ const T = [
 
 const parse = (spec) => spec ? spec.split('~').map((x) => { const [id, type, label, ...d] = x.split(':'); return { id, type, label, def: d.join(':') }; }) : [];
 const impl = Object.fromEntries(T.map((t) => [t[1], { fields: parse(t[4]), fn: t[5] }]));
+export const toolFields = (n) => (impl[n] || {}).fields;
 export const extraGroups = [G1, G2, G3, G4, G5, G6, G7, G8, G9, G10, G11, G12].map((g) => [g, T.filter((t) => t[0] === g).map((t) => [t[1], t[2], t[3], 'x'])]);
 
 export function xForm(name) {

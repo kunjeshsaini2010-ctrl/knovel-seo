@@ -138,7 +138,7 @@ function shell(content, activeCat = null) {
     )
     .join('')}<div class="navlabel">SYSTEM STATUS</div><div class="nav" data-home>⚡ &nbsp; ${
     allTools.length
-  } Tools Ready</div></aside><main class="main"><div class="top"><span class="pill">✦ KNOVEL SEO Studio</span><span id="api-status" class="${
+  } Tools Ready</div></aside><main class="main"><div class="top"><span class="pill">✦ KNOVEL SEO Studio</span><div class="gs-wrap"><input id="gsearch" class="search" placeholder="Search all tools..." autocomplete="off"><div id="gres" class="gs-res" hidden></div></div><span id="api-status" class="${
     apiOnline ? 'pill ok' : 'pill'
   }">${
     apiOnline ? '● Backend API Connected' : '○ Checking API...'
@@ -146,6 +146,19 @@ function shell(content, activeCat = null) {
   app.querySelectorAll('[data-home]').forEach((el) => (el.onclick = home));
   app.querySelectorAll('[data-cat]').forEach((x) => (x.onclick = () => showCategory(x.dataset.cat)));
   checkApiHealth();
+  wireGlobalSearch();
+}
+
+function wireGlobalSearch() {
+  const inp = app.querySelector('#gsearch'),
+    box = app.querySelector('#gres');
+  inp.oninput = () => {
+    const q = inp.value.trim().toLowerCase();
+    const hits = q ? allTools.filter((t) => (t.name + ' ' + t.desc + ' ' + t.category).toLowerCase().includes(q)).slice(0, 8) : [];
+    box.hidden = !hits.length;
+    box.innerHTML = hits.map((t) => `<div data-hit="${esc(t.name)}">${t.icon} ${esc(t.name)} <span class="muted">· ${esc(t.category)}</span></div>`).join('');
+    box.querySelectorAll('[data-hit]').forEach((el) => (el.onclick = () => openTool(allTools.find((t) => t.name === el.dataset.hit))));
+  };
 }
 
 function home() {
@@ -218,7 +231,7 @@ function toolForm(t) {
   if (t.kind === 'web')
     return `<label class="field">Public Website URL</label><input class="input" id="url" placeholder="https://example.com"><button class="btn" id="run">Run Live Inspection</button>`;
   if (t.kind === 'util' && k.includes('JSON'))
-    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":110,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
+    return `<label class="field">JSON Payload</label><textarea id="input" rows="7" placeholder='{"site":"KNOVEL SEO","tools":148,"active":true}'></textarea><button class="btn" id="run">Validate &amp; Format JSON</button>`;
   if (t.kind === 'codec')
     return `<label class="field">Input Text</label><textarea id="input" rows="5" placeholder="Enter text to encode or decode..."></textarea><label class="field">Operation</label><select id="mode"><option value="enc">Encode</option><option value="dec">Decode</option></select><button class="btn" id="run">Convert</button>`;
   if (t.kind === 'meta' && k.includes('Robots'))
@@ -250,16 +263,64 @@ const val = (id) => {
   return el ? el.value : '';
 };
 
+const REPORT = new Set(['Word Counter', 'Character Counter', 'Reading Time Calculator', 'Keyword Density Checker', 'URL Validator', 'Email Validator', 'Line Counter', 'Readability Score (Flesch)', 'Headline Analyzer', 'URL Length Checker', 'Social Post Length Checker', 'Check Server Status', 'Is It Down', 'Online Ping Website Tool', 'Open Graph Checker', 'Meta Tags Analyzer', 'Mobile Friendly Test', 'Website SEO Score Checker', 'Domain Age Checker', 'Domain Hosting Checker', 'Age Calculator', 'Hours Calculator', 'Date Difference Calculator', 'Temperature Converter', 'Length Converter', 'What Is My Browser', 'Small Text Generator', 'Invisible Character Generator', 'YouTube Thumbnail Checklist', 'Percentage Calculator']);
+let currentTool = '';
+
+function saveFile(content, name, type = 'text/plain') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+const isCode = (o) => /^\s*[<{[]/.test(o) || /^(User-agent:|Redirect 301)/m.test(o);
+
+function fileNameFor(o) {
+  if (/^\s*<\?xml/.test(o)) return 'sitemap.xml';
+  if (/^User-agent:/m.test(o)) return 'robots.txt';
+  if (/^Redirect 301/m.test(o)) return '.htaccess';
+  if (/^\s*</.test(o)) return 'snippet.html';
+  if (/^\s*[{[]/.test(o)) return 'result.json';
+  return (currentTool || 'result').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.txt';
+}
+
+function prettyBody(out) {
+  if (isCode(out)) return `<pre class="code">${esc(out)}</pre>`;
+  if (!REPORT.has(currentTool)) return `<div class="result">${esc(out)}</div>`;
+  const sc = out.match(/(\d+)\s*\/\s*100/);
+  const head = sc
+    ? `<div class="big">${sc[1]}<small> / 100</small></div><div class="score-bar"><div class="score-fill" style="width:${Math.min(100, +sc[1])}%;background:${+sc[1] >= 80 ? 'var(--ok)' : +sc[1] >= 50 ? 'var(--warn)' : 'var(--bad)'}"></div></div>`
+    : '';
+  const rows = out.split('\n').map((l) => {
+    if (!l.trim()) return '<div class="gap"></div>';
+    let r = l.match(/^(✔|✘|⚠)\s*(.*)$/);
+    if (r) {
+      const kv = r[2].match(/^([^:]{1,40}):\s*(.+)$/);
+      return `<div class="row ${r[1] === '✔' ? 'ok' : r[1] === '✘' ? 'bad' : 'warn'}"><span class="ic">${r[1]}</span><span>${kv ? `<b>${esc(kv[1])}</b> · ${esc(kv[2])}` : esc(r[2])}</span></div>`;
+    }
+    r = l.match(/^([^:]{1,45}):\s+(.+)$/);
+    if (r) return `<div class="row"><span class="lbl">${esc(r[1])}</span><span class="val">${esc(r[2])}</span></div>`;
+    return `<div class="note">${esc(l)}</div>`;
+  });
+  return `<div class="report">${head}${rows.join('')}</div>`;
+}
+
 function showText(out) {
-  app.querySelector('#output').innerHTML = `<div class="result">${esc(
-    out
-  )}</div><button class="btn secondary" id="copy">Copy Result</button>`;
+  const box = app.querySelector('#output');
+  if (/^ERROR: /.test(out)) {
+    box.innerHTML = `<div class="alert">⚠ ${esc(out.slice(7))}</div>`;
+    return;
+  }
+  box.innerHTML = `${prettyBody(out)}<div class="actions"><button class="btn secondary" id="copy">Copy Result</button><button class="btn" id="dlres">⬇ Download</button></div>`;
   app.querySelector('#copy').onclick = () => {
     navigator.clipboard.writeText(out);
     const btn = app.querySelector('#copy');
     btn.textContent = '✓ Copied to Clipboard';
     setTimeout(() => (btn.textContent = 'Copy Result'), 1800);
   };
+  app.querySelector('#dlres').onclick = () => saveFile(out, fileNameFor(out));
 }
 
 function wireCopyButtons(container, copyMap) {
@@ -296,7 +357,15 @@ function attachDirectDownloads(container, id) {
         a.remove();
         URL.revokeObjectURL(blobUrl);
       } catch {
-        window.open(btn.dataset.dlUrl, '_blank', 'noopener,noreferrer');
+        if (apiOnline) {
+          const a = document.createElement('a');
+          a.href = `${API_BASE}/api/download?name=${encodeURIComponent(btn.dataset.dlName)}&url=${encodeURIComponent(btn.dataset.dlUrl)}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else {
+          window.open(btn.dataset.dlUrl, '_blank', 'noopener,noreferrer');
+        }
       } finally {
         btn.textContent = orig;
         btn.disabled = false;
@@ -384,6 +453,7 @@ function buildSmartFallback(toolName, topic, aud, detail) {
 
 async function runTool(t) {
   const k = t.name;
+  currentTool = k;
   const runBtn = app.querySelector('#run');
   const origBtnText = runBtn ? runBtn.textContent : 'Run';
   if (runBtn) {
@@ -393,7 +463,9 @@ async function runTool(t) {
 
   try {
     if (t.kind === 'x') {
-      showText(String(await xRun(t.name, val, callApi)));
+      const r = await xRun(t.name, val, callApi);
+      if (r && r.html) app.querySelector('#output').innerHTML = `<div class="card-ui">${r.html}</div>`;
+      else showText(String(r));
       return;
     }
     if (t.kind === 'scorer') {

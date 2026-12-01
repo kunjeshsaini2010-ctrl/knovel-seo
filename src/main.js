@@ -64,20 +64,7 @@ async function callApi(path, options) {
 }
 
 function shell(content, activeCat = null) {
-  app.innerHTML = `<div class="shell"><aside class="side"><div class="brand">KNOVEL <span>SEO</span></div><div class="nav ${
-    activeCat === null ? 'active' : ''
-  }" data-home>⌂ &nbsp; All Tools (${allTools.length})</div><div class="navlabel">CATEGORIES</div>${groups
-    .map(
-      (g) =>
-        `<div class="nav ${activeCat === g[0] ? 'active' : ''}" data-cat="${esc(g[0])}">✦ &nbsp; ${esc(g[0])}</div>`
-    )
-    .join('')}<div class="navlabel">SYSTEM STATUS</div><div class="nav" data-home>⚡ &nbsp; ${
-    allTools.length
-  } Tools Ready</div></aside><main class="main"><div class="top"><span class="pill">✦ KNOVEL SEO Studio</span><div class="gs-wrap"><input id="gsearch" class="search" placeholder="Search all tools..." autocomplete="off"><div id="gres" class="gs-res" hidden></div></div><span id="api-status" class="${
-    apiOnline ? 'pill ok' : 'pill'
-  }">${
-    apiOnline ? '● Backend API Connected' : '○ Checking API...'
-  }</span></div>${content}<div class="foot">© ${new Date().getFullYear()} KNOVEL SEO · Professional SEO & Creator Suite.</div></main></div>`;
+  app.innerHTML = `<header class="hdr"><div class="wrap hdr-in"><div class="brand" data-home>KNOVEL <span>SEO</span></div><div class="gs-wrap"><input id="gsearch" class="search" placeholder="Search ${allTools.length} tools..." autocomplete="off"><div id="gres" class="gs-res" hidden></div></div><span id="api-status" class="${apiOnline ? 'pill ok' : 'pill'}">${apiOnline ? '● Backend API Connected' : '○ Checking API...'}</span></div></header><nav class="catbar"><div class="wrap cats"><span class="chip ${activeCat === null ? 'active' : ''}" data-home>All Tools (${allTools.length})</span>${groups.map((g) => `<span class="chip ${activeCat === g[0] ? 'active' : ''}" data-cat="${esc(g[0])}">${esc(g[0])}</span>`).join('')}</div></nav><div class="wrap">${content}</div><footer class="foot2"><div class="wrap cols"><div><div class="brand">KNOVEL <span>SEO</span></div><div>Free SEO, PDF, image and text tools. No sign-up needed.</div></div><div>© ${new Date().getFullYear()} KNOVEL SEO</div></div></footer>`;
   app.querySelectorAll('[data-home]').forEach((el) => (el.onclick = home));
   app.querySelectorAll('[data-cat]').forEach((x) => (x.onclick = () => showCategory(x.dataset.cat)));
   checkApiHealth();
@@ -96,30 +83,36 @@ function wireGlobalSearch() {
   };
 }
 
+function sections() {
+  return groups
+    .map(([c]) => {
+      const list = allTools.filter((t) => t.category === c);
+      return `<div class="sectionhead"><h2>${esc(c)}</h2><span class="muted">${list.length} tools</span></div><div class="grid">${list.map(toolCard).join('')}</div>`;
+    })
+    .join('');
+}
+
 function home(push = true) {
   if (push !== false && location.pathname !== '/') history.pushState({}, '', '/');
   document.title = BASE_TITLE;
   if (metaDesc) metaDesc.content = BASE_DESC;
   shell(
-    `<section class="hero"><div class="eyebrow">SEO & CREATOR WORKSPACE</div><h1>Optimize content &amp; sites<br><span class="gradient">with precision.</span></h1><p class="sub">Run live technical SEO audits, score articles, preview Google SERP snippets, inspect YouTube metadata &amp; stream specs and download full-resolution thumbnails.</p><input id="search" class="search" placeholder="Search ${allTools.length} tools (e.g. Metadata, Stream, Scorer, Audit, Thumbnail)..."></section><div class="sectionhead"><h2>All SEO &amp; Creator Tools</h2><span class="muted">${allTools.length} tools available</span></div><div id="toolgrid" class="grid">${allTools
-      .map(toolCard)
-      .join('')}</div>`
+    `<section class="hero"><div class="eyebrow">Free online tools</div><h1>Free SEO, PDF, Image &amp; Text Tools<br><span class="gradient">in one place.</span></h1><p class="sub">${allTools.length} free tools for SEO audits, content, YouTube, images, PDFs and more. No sign-up, and most tools run right in your browser.</p><input id="search" class="search" placeholder="Search ${allTools.length} tools, e.g. compress image, meta tags, age calculator..."><div class="badges"><span class="pill ok">✔ 100% free</span><span class="pill">No sign-up</span><span class="pill">Works on mobile</span></div></section><div id="toolgrid">${sections()}</div>`
   );
   app.querySelector('#search').oninput = (e) => {
-    const q = e.target.value.toLowerCase();
-    app.querySelector('#toolgrid').innerHTML = allTools
-      .filter((t) => (t.name + t.desc + t.category).toLowerCase().includes(q))
-      .map(toolCard)
-      .join('');
+    const q = e.target.value.trim().toLowerCase();
+    const hits = allTools.filter((t) => (t.name + ' ' + t.desc + ' ' + t.category).toLowerCase().includes(q));
+    app.querySelector('#toolgrid').innerHTML = q
+      ? `<div class="sectionhead"><h2>Search results</h2><span class="muted">${hits.length} found</span></div>${hits.length ? `<div class="grid">${hits.map(toolCard).join('')}</div>` : '<p class="muted">No tools match your search.</p>'}`
+      : sections();
     wireCards();
   };
   wireCards();
 }
 
 function toolCard(t) {
-  return `<article class="tool" data-tool="${esc(t.name)}"><div class="ico">${t.icon}</div><h3>${esc(
-    t.name
-  )}</h3><p>${esc(t.desc)}</p><span class="tag">${esc(t.category)}</span></article>`;
+  const hue = (groups.findIndex((g) => g[0] === t.category) * 37 + 215) % 360;
+  return `<article class="tool" data-tool="${esc(t.name)}" style="--h:${hue}"><div class="ico">${t.icon}</div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}</p><span class="use">Use tool →</span></article>`;
 }
 
 function wireCards() {
